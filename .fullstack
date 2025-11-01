@@ -1,0 +1,152 @@
+const express = require("express");
+const http = require("http");
+const { Server } = require("socket.io");
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+const PORT = process.env.PORT || 5000;
+app.get("/", (req, res) => {
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Socket.io React Chat</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<style>
+body{font-family:Arial,Helvetica,sans-serif;margin:0;background:#f5f7fb}
+.container{max-width:900px;margin:30px auto;background:#fff;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,0.08);overflow:hidden}
+.header{background:#2b6cb0;color:#fff;padding:16px;text-align:center}
+.chat{display:flex;gap:20px;padding:20px;flex-wrap:wrap}
+.left{flex:1;min-width:260px}
+.right{width:320px;min-width:260px;border-left:1px solid #eee;padding-left:20px}
+.messages{height:420px;overflow:auto;border:1px solid #e6eef8;padding:12px;border-radius:6px;background:#fbfdff}
+.message{margin-bottom:10px;padding:8px;border-radius:6px}
+.message.me{background:#e6f7ff}
+.message.other{background:#f1f5f9}
+.form{display:flex;gap:8px;margin-top:12px}
+.input{flex:1;padding:10px;border-radius:6px;border:1px solid #d8e3f0}
+.button{padding:10px 14px;border-radius:6px;border:none;background:#2b6cb0;color:#fff;cursor:pointer}
+.userlist{max-height:300px;overflow:auto;border:1px solid #f0f4f8;padding:10px;border-radius:6px;background:#fff}
+.user{padding:6px;border-bottom:1px solid #f1f5f9}
+.info{font-size:13px;color:#666;margin-top:8px}
+</style>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+function ChatApp(){
+  const [socket, setSocket] = useState(null);
+  const [connected, setConnected] = useState(false);
+  const [name, setName] = useState("");
+  const [message, setMessage] = useState("");
+  const [messages, setMessages] = useState([]);
+  const [users, setUsers] = useState([]);
+  const messagesRef = useRef(null);
+  useEffect(()=> {
+    const s = io();
+    setSocket(s);
+    s.on("connect", ()=> setConnected(true));
+    s.on("disconnect", ()=> setConnected(false));
+    s.on("chat message", (msg) => {
+      setMessages(prev => [...prev, msg]);
+    });
+    s.on("user list", (list) => {
+      setUsers(list);
+    });
+    return ()=> s.disconnect();
+  }, []);
+  useEffect(()=> {
+    if(messagesRef.current) messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
+  }, [messages]);
+  function join(){
+    if(!name.trim() || !socket) return;
+    socket.emit("join", name.trim());
+  }
+  function sendMessage(e){
+    e && e.preventDefault();
+    if(!message.trim() || !socket) return;
+    socket.emit("chat message", { name: name || "Anonymous", text: message.trim(), ts: Date.now() });
+    setMessage("");
+  }
+  function leave(){
+    if(!socket) return;
+    socket.emit("leave");
+    setName("");
+    setUsers([]);
+  }
+  return (
+    <div className="container">
+      <div className="header">
+        <h1>Realtime Chat</h1>
+        <div className="info">{connected ? "Connected to server" : "Disconnected"}</div>
+      </div>
+      <div className="chat">
+        <div className="left">
+          <div style={{marginBottom:10}}>
+            <input className="input" placeholder="Enter your name" value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{ if(e.key==='Enter') join(); }}/>
+            <button className="button" onClick={join} style={{marginLeft:8}}>Join</button>
+            <button className="button" onClick={leave} style={{marginLeft:8,background:"#e53e3e"}}>Leave</button>
+          </div>
+          <div className="messages" ref={messagesRef}>
+            {messages.map((m,i)=>(
+              <div key={i} className={"message "+(m.name===name?"me":"other")}>
+                <strong>{m.name}</strong> <span style={{fontSize:12,color:"#666",marginLeft:8}}>{new Date(m.ts).toLocaleTimeString()}</span>
+                <div>{m.text}</div>
+              </div>
+            ))}
+          </div>
+          <form className="form" onSubmit={sendMessage}>
+            <input className="input" placeholder="Type a message" value={message} onChange={e=>setMessage(e.target.value)} />
+            <button className="button" type="submit">Send</button>
+          </form>
+        </div>
+        <div className="right">
+          <h3>Users</h3>
+          <div className="userlist">
+            {users.map((u,i)=>(<div key={i} className="user">{u}</div>))}
+          </div>
+          <div className="info">Open this page in multiple tabs to test real-time chat.</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+ReactDOM.createRoot(document.getElementById("root")).render(<ChatApp/>);
+</script>
+</body>
+</html>`);
+});
+io.on("connection", (socket) => {
+  socket.on("join", (name) => {
+    socket.data.name = name || "Anonymous";
+    updateUserList();
+    socket.broadcast.emit("chat message", { name: "System", text: `${socket.data.name} joined`, ts: Date.now() });
+  });
+  socket.on("leave", () => {
+    const n = socket.data.name || "Anonymous";
+    socket.broadcast.emit("chat message", { name: "System", text: `${n} left`, ts: Date.now() });
+    socket.data.name = null;
+    updateUserList();
+  });
+  socket.on("chat message", (msg) => {
+    io.emit("chat message", msg);
+  });
+  socket.on("disconnect", () => {
+    const n = socket.data.name;
+    if(n) socket.broadcast.emit("chat message", { name: "System", text: `${n} disconnected`, ts: Date.now() });
+    updateUserList();
+  });
+  function updateUserList(){
+    const list = [];
+    for (const [id, s] of io.sockets.sockets) {
+      if (s.data && s.data.name) list.push(s.data.name);
+    }
+    io.emit("user list", list);
+  }
+});
+server.listen(PORT, () => {});
